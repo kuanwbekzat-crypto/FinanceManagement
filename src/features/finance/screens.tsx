@@ -238,8 +238,8 @@ export function CategoriesScreen() {
       <PrimaryButton title="Add a category" icon="plus" tone="secondary" onPress={() => router.push('/transactions' as never)} style={styles.addCategory} />
     </FinanceLayout>
   );
-}
 
+}
 const styles = StyleSheet.create({
   topLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 22 },
   mutedLabel: { color: colors.muted, fontFamily: fonts.semiBold, fontSize: 9, letterSpacing: 1.1 },

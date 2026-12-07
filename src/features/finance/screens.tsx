@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { spendingCategories, transactions } from '../../shared/data/finance';
@@ -40,7 +40,59 @@ export function HomeScreen() {
   );
 }
 
+type CurrencyCode = 'KZT' | 'USD' | 'BTC';
+const currencyNames: Record<CurrencyCode, string> = { KZT: 'Теңге', USD: 'АҚШ доллары', BTC: 'Bitcoin' };
+
 export function BalanceScreen() {
+  const [amount, setAmount] = useState('100');
+  const [from, setFrom] = useState<CurrencyCode>('KZT');
+  const [to, setTo] = useState<CurrencyCode>('USD');
+  const [usdToKzt, setUsdToKzt] = useState<number | null>(null);
+  const [btcToUsd, setBtcToUsd] = useState<number | null>(null);
+  const [loadingRates, setLoadingRates] = useState(true);
+  const [rateError, setRateError] = useState('');
+
+  const loadRates = async () => {
+    setLoadingRates(true);
+    setRateError('');
+    try {
+      const [fiatResponse, cryptoResponse] = await Promise.all([
+        fetch('https://open.er-api.com/v6/latest/USD'),
+        fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd'),
+      ]);
+      if (!fiatResponse.ok || !cryptoResponse.ok) throw new Error('Rate request failed');
+      const fiat = await fiatResponse.json();
+      const crypto = await cryptoResponse.json();
+      const kztRate = Number(fiat?.rates?.KZT);
+      const btcRate = Number(crypto?.bitcoin?.usd);
+      if (!Number.isFinite(kztRate) || !Number.isFinite(btcRate) || kztRate <= 0 || btcRate <= 0) throw new Error('Invalid rates');
+      setUsdToKzt(kztRate);
+      setBtcToUsd(btcRate);
+    } catch {
+      setRateError('Курс жаңартылмады. Интернетті тексеріп, қайта көріңіз.');
+    } finally {
+      setLoadingRates(false);
+    }
+  };
+
+  useEffect(() => { loadRates(); }, []);
+
+  const numericAmount = Math.max(0, Number(amount.replace(',', '.')) || 0);
+  const toUsd = (value: number, currency: CurrencyCode) => {
+    if (currency === 'USD') return value;
+    if (currency === 'KZT') return usdToKzt ? value / usdToKzt : null;
+    return btcToUsd ? value * btcToUsd : null;
+  };
+  const fromUsd = (value: number, currency: CurrencyCode) => {
+    if (currency === 'USD') return value;
+    if (currency === 'KZT') return usdToKzt ? value * usdToKzt : null;
+    return btcToUsd ? value / btcToUsd : null;
+  };
+  const usdValue = toUsd(numericAmount, from);
+  const converted = usdValue === null ? null : fromUsd(usdValue, to);
+  const formatAmount = (value: number, currency: CurrencyCode) =>
+    new Intl.NumberFormat('en-US', { maximumFractionDigits: currency === 'BTC' ? 8 : 2 }).format(value) + ' ' + currency;
+
   return (
     <FinanceLayout active="home">
       <PageHeader title="Your balance" />
@@ -52,6 +104,42 @@ export function BalanceScreen() {
         <View style={styles.accountCopy}><Text style={styles.accountTitle}>Everyday account</Text><Text style={styles.accountSub}>••••  2048  ·  USD</Text></View>
         <Text style={styles.accountAmount}>$7,783</Text>
       </View>
+
+      <View style={styles.converterCard}>
+        <View style={styles.converterHeader}>
+          <View><Text style={styles.converterTitle}>Валюта конвертері</Text><Text style={styles.converterSubtitle}>KZT · USD · BTC</Text></View>
+          <Pressable accessibilityRole="button" onPress={loadRates} style={styles.refreshButton}><Icon name="refresh" size={17} color={colors.primary} /></Pressable>
+        </View>
+        <Text style={styles.converterLabel}>Соманы енгізіңіз</Text>
+        <TextInput value={amount} onChangeText={(value) => setAmount(value.replace(/[^0-9.,]/g, ''))} keyboardType="decimal-pad" placeholder="100" placeholderTextColor={colors.muted} style={styles.converterInput} />
+        <Text style={styles.converterLabel}>Қай валютаны ауыстыру</Text>
+        <View style={styles.currencyOptions}>
+          {(['KZT', 'USD', 'BTC'] as CurrencyCode[]).map((currency) => (
+            <Pressable key={currency} onPress={() => setFrom(currency)} style={[styles.currencyOption, from === currency && styles.currencyOptionActive]}>
+              <Text style={[styles.currencyOptionText, from === currency && styles.currencyOptionTextActive]}>{currency}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.swapRow}><View style={styles.swapLine} /><Pressable accessibilityRole="button" onPress={() => { setFrom(to); setTo(from); }} style={styles.swapButton}><Icon name="swap" size={18} color={colors.black} /></Pressable><View style={styles.swapLine} /></View>
+        <Text style={styles.converterLabel}>Қай валютаға ауыстыру</Text>
+        <View style={styles.currencyOptions}>
+          {(['KZT', 'USD', 'BTC'] as CurrencyCode[]).map((currency) => (
+            <Pressable key={currency} onPress={() => setTo(currency)} style={[styles.currencyOption, to === currency && styles.currencyOptionActive]}>
+              <Text style={[styles.currencyOptionText, to === currency && styles.currencyOptionTextActive]}>{currency}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.convertedBox}>
+          <Text style={styles.converterLabel}>Нәтиже</Text>
+          <Text style={styles.convertedAmount}>{converted === null ? '—' : formatAmount(converted, to)}</Text>
+          <Text style={styles.converterSubtitle}>{currencyNames[from]} → {currencyNames[to]}</Text>
+        </View>
+        {loadingRates ? <Text style={styles.rateStatus}>Нақты уақыттағы курстар жүктелуде...</Text> : null}
+        {rateError ? <Text style={styles.rateError}>{rateError}</Text> : null}
+        {!loadingRates && !rateError && usdToKzt && btcToUsd ? <Text style={styles.rateStatus}>1 USD = {usdToKzt.toFixed(2)} KZT  ·  1 BTC = {formatAmount(btcToUsd, 'USD')}</Text> : null}
+        <PrimaryButton title="Курсты жаңарту" icon="refresh" tone="secondary" onPress={loadRates} style={styles.refreshRatesButton} />
+      </View>
+
       <SectionHeading title="Latest transactions" action="All" onAction={() => router.push('/transactions' as never)} />
       <TransactionList items={transactions.slice(0, 3)} />
     </FinanceLayout>
@@ -123,7 +211,7 @@ const categories: { name: string; icon: IconName }[] = [
 ];
 
 export function CategoriesScreen() {
-  const total = spendingCategories.reduce((sum, item) => sum + item.amount, 0);
+  const total = spendingCategories.rednpuce((sum, item) => sum + item.amount, 0);
   return (
     <FinanceLayout active="categories">
       <PageHeader title="Monthly budget" action={<Pressable accessibilityLabel="More options" style={styles.headerAction}><Icon name="more" size={19} color={colors.text} /></Pressable>} />
@@ -184,6 +272,26 @@ const styles = StyleSheet.create({
   accountSub: { color: colors.muted, fontFamily: fonts.medium, fontSize: 9, marginTop: 4 },
   accountAmount: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 13 },
   headerAction: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  converterCard: { padding: 17, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: 22 },
+  converterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 },
+  converterTitle: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 15 },
+  converterSubtitle: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10, marginTop: 4 },
+  refreshButton: { width: 37, height: 37, borderRadius: 12, backgroundColor: colors.surfaceSoft, alignItems: 'center', justifyContent: 'center' },
+  converterLabel: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10, marginBottom: 8 },
+  converterInput: { minHeight: 52, paddingHorizontal: 14, borderRadius: 13, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceRaised, color: colors.text, fontFamily: fonts.semiBold, fontSize: 19, marginBottom: 17 },
+  currencyOptions: { flexDirection: 'row', gap: 8, marginBottom: 13 },
+  currencyOption: { flex: 1, minHeight: 40, borderRadius: 11, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised },
+  currencyOptionActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  currencyOptionText: { color: colors.muted, fontFamily: fonts.semiBold, fontSize: 11 },
+  currencyOptionTextActive: { color: colors.black },
+  swapRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 3 },
+  swapLine: { flex: 1, height: 1, backgroundColor: colors.border },
+  swapButton: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  convertedBox: { marginTop: 6, padding: 15, borderRadius: 14, backgroundColor: colors.surfaceSoft },
+  convertedAmount: { color: colors.primary, fontFamily: fonts.bold, fontSize: 24, marginTop: 3 },
+  rateStatus: { color: colors.muted, fontFamily: fonts.medium, fontSize: 9, lineHeight: 15, marginTop: 12 },
+  rateError: { color: colors.negative, fontFamily: fonts.medium, fontSize: 10, marginTop: 12 },
+  refreshRatesButton: { minHeight: 44, marginTop: 13 },
   analysisHero: { borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: 20, marginBottom: 16, overflow: 'hidden' },
   analysisLabel: { color: colors.muted, fontFamily: fonts.medium, fontSize: 10 },
   analysisTotal: { color: colors.text, fontFamily: fonts.bold, fontSize: 30, marginTop: 4 },

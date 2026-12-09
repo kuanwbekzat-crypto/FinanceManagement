@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+himport { useEffect } from 'react';
 import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { Brand, ScreenFrame } from '../shared/ui/Primitives';
